@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>️project bylekimlam</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #000;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* Canvas nền cho Matrix Rain */
+        #matrixCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        /* Canvas cho hiệu ứng Hạt chữ & Trái tim */
+        #particleCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 10;
+        }
+
+        /* Tap-to-play overlay (music autoplay restrictions) */
+        #tapToPlay {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            background: radial-gradient(900px 600px at 50% 40%, rgba(98, 194, 254, 0.14), rgba(0, 0, 0, 0.88));
+            backdrop-filter: blur(4px);
+            cursor: pointer;
+            user-select: none;
+        }
+        #tapToPlay.show { display: flex; }
+        .tap-card {
+            width: min(520px, 92vw);
+            border-radius: 18px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(10, 16, 30, 0.70);
+            box-shadow: 0 20px 80px rgba(0,0,0,.65);
+            padding: 18px 18px 16px;
+            text-align: center;
+        }
+        .tap-title {
+            font-weight: 800;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            font-size: 13px;
+            opacity: .9;
+        }
+        .tap-sub {
+            margin-top: 8px;
+            font-weight: 750;
+            font-size: 18px;
+            color: rgba(255, 255, 255, 0.88);
+        }
+        .tap-hint {
+            margin-top: 10px;
+            font-size: 12px;
+            color: rgba(255,255,255,.65);
+        }
+
+        /* Hidden player host (SoundCloud widget) */
+        #playerHost {
+            position: fixed;
+            left: 12px;
+            bottom: 12px;
+            z-index: 25;
+            width: 320px;
+            max-width: calc(100vw - 24px);
+            opacity: 0;
+            pointer-events: none;
+        }
+        #playerHost iframe {
+            width: 100%;
+            height: 92px;
+            border: 0;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="matrixCanvas"></canvas>
+    <canvas id="particleCanvas"></canvas>
+
+    <div id="tapToPlay" aria-hidden="true">
+        <div class="tap-card">
+            <div class="tap-title">Sound</div>
+            <div class="tap-sub">Chạm vào màn hình để phát nhạc</div>
+            <div class="tap-hint">(Trình duyệt cần thao tác để tự phát)</div>
+        </div>
+    </div>
+
+    <div id="playerHost" aria-hidden="true"></div>
+
+    <script>
+        // ==========================================
+        // 1. CẤU HÌNH DỮ LIỆU
+        // ==========================================
+        // Tôi đã thêm ký tự "<3" vào cuối để kích hoạt hiệu ứng Trái Tim
+        let config = {
+            msg: "3|2|1|HI Mọi Người|Mai Là Ngày 16-03-2026 |Là Ngày Thi Giữa Học Kỳ Rồi|Chúc Mọi Người Có Mùa Thi Tốt|Và Đạt Kết Quả Cao|By LeKimLam|<3|RELOAD ĐỂ XEM LẠI HOẶC IB LEKIMLAM |",
+            rainText: "Thanh Thao ",
+            rainText: "Le Kim Lam",
+            rainColor: "#39ff14",
+            // Dán link SoundCloud (track/playlist) hoặc link mp3 trực tiếp
+            music: "https://soundcloud.com/hoa-chung-thanh/y-n-ph-n-i-nh-remix-c-m-nh-v?si=2608fe2444d545cd995ba9c0f7f151a6&utm_source=clipboard&utm_medium=text&utm_campaign=social_sharing"
+        };
+
+        function parseURL() {
+            const params = new URLSearchParams(window.location.search);
+            const id = params.get('id');
+            if (id) {
+                try {
+                    const decodedString = decodeURIComponent(escape(window.atob(id)));
+                    const parsedData = JSON.parse(decodedString);
+                    config = { ...config, ...parsedData };
+                } catch (e) {
+                    console.error("Lỗi giải mã URL.");
+                }
+            }
+        }
+        parseURL();
+
+        // ==========================================
+        // 1.1 NHẠC (SoundCloud / mp3) - chạm màn hình để phát
+        // ==========================================
+        const tapToPlay = document.getElementById('tapToPlay');
+        const playerHost = document.getElementById('playerHost');
+        let audioEl = null;
+
+        function isSoundCloudUrl(url) {
+            try {
+                const u = new URL(url);
+                return /(^|\.)soundcloud\.com$/i.test(u.hostname) || /(^|\.)snd\.sc$/i.test(u.hostname);
+            } catch {
+                return false;
+            }
+        }
+
+        function createDirectAudio(url) {
+            if (audioEl) return audioEl;
+            audioEl = document.createElement('audio');
+            audioEl.src = url;
+            audioEl.loop = true;
+            audioEl.preload = 'auto';
+            audioEl.style.display = 'none';
+            document.body.appendChild(audioEl);
+            return audioEl;
+        }
+
+        function createSoundCloudWidget(trackOrPlaylistUrl) {
+            const src = `https://w.soundcloud.com/player/?url=${encodeURIComponent(trackOrPlaylistUrl)}&auto_play=true&hide_related=true&show_comments=false&show_user=false&show_reposts=false&visual=false`;
+            const iframe = document.createElement('iframe');
+            iframe.allow = 'autoplay';
+            iframe.loading = 'lazy';
+            iframe.src = src;
+            iframe.title = 'SoundCloud player';
+            playerHost.innerHTML = '';
+            playerHost.appendChild(iframe);
+        }
+
+        function setupTapToPlayIfNeeded() {
+            const url = String(config.music || '').trim();
+            if (!url) return;
+
+            // highlight prompt with chosen color
+            tapToPlay.querySelector('.tap-sub').style.textShadow = `0 0 10px ${config.rainColor}, 0 0 20px ${config.rainColor}`;
+            tapToPlay.classList.add('show');
+
+            const start = async () => {
+                tapToPlay.classList.remove('show');
+
+                if (isSoundCloudUrl(url)) {
+                    // This runs on user gesture, so autoplay is typically allowed
+                    createSoundCloudWidget(url);
+                    return;
+                }
+
+                try {
+                    const a = createDirectAudio(url);
+                    await a.play();
+                } catch (e) {
+                    console.warn('Không phát được nhạc, kiểm tra link music:', e);
+                    tapToPlay.classList.add('show');
+                }
+            };
+
+            tapToPlay.addEventListener('click', start, { once: true });
+            tapToPlay.addEventListener('touchstart', start, { once: true, passive: true });
+        }
+
+        setupTapToPlayIfNeeded();
+
+        // ==========================================
+        // 2. HIỆU ỨNG MƯA MATRIX (BACKGROUND)
+        // ==========================================
+        const mCanvas = document.getElementById('matrixCanvas');
+        const mCtx = mCanvas.getContext('2d');
+
+        function resizeMatrix() {
+            mCanvas.width = window.innerWidth;
+            mCanvas.height = window.innerHeight;
+        }
+        resizeMatrix();
+
+        const rainChars = config.rainText.split('');
+        const fontSize = 16;
+        let columns = Math.floor(mCanvas.width / fontSize);
+        let drops = [];
+
+        for (let x = 0; x < columns; x++) {
+            drops[x] = Math.random() * mCanvas.height;
+        }
+
+        function drawMatrix() {
+            mCtx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            mCtx.fillRect(0, 0, mCanvas.width, mCanvas.height);
+
+            mCtx.fillStyle = config.rainColor;
+            mCtx.font = fontSize + 'px monospace';
+
+            for (let i = 0; i < drops.length; i++) {
+                const text = rainChars[Math.floor(Math.random() * rainChars.length)];
+                mCtx.fillText(text, i * fontSize, drops[i] * fontSize);
+
+                if (drops[i] * fontSize > mCanvas.height && Math.random() > 0.975) {
+                    drops[i] = 0;
+                }
+                drops[i]++;
+            }
+        }
+        setInterval(drawMatrix, 50);
+
+        // ==========================================
+        // 3. HIỆU ỨNG HẠT CHỮ & TRÁI TIM
+        // ==========================================
+        const pCanvas = document.getElementById('particleCanvas');
+        const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
+
+        function resizeParticle() {
+            pCanvas.width = window.innerWidth;
+            pCanvas.height = window.innerHeight;
+        }
+        resizeParticle();
+
+        const messages = config.msg.split('|');
+        let msgIndex = 0;
+        let particles = [];
+        let phase = 'IN'; 
+
+        // Lớp Hạt (Particle)
+        class Particle {
+            constructor(targetX, targetY, color, isHeart) {
+                this.x = Math.random() * pCanvas.width;
+                this.y = Math.random() * pCanvas.height;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.baseRadius = Math.random() * 1.5 + 1; 
+                this.radius = this.baseRadius;
+                this.color = color; 
+                this.isHeart = isHeart;
+            }
+
+            update() {
+                if (phase === 'IN' || phase === 'HOLD') {
+                    let dx = this.targetX - this.x;
+                    let dy = this.targetY - this.y;
+                    this.vx += dx * 0.08;
+                    this.vy += dy * 0.08;
+                    
+                    this.vx *= 0.75;
+                    this.vy *= 0.75;
+
+                    // Hiệu ứng nhịp đập (Heartbeat) nếu là trái tim
+                    if (this.isHeart && phase === 'HOLD') {
+                        let beat = 1 + Math.sin(Date.now() * 0.005) * 0.3; // Phóng to thu nhỏ 30%
+                        this.radius = this.baseRadius * beat;
+                    } else {
+                        this.radius = this.baseRadius;
+                    }
+                } 
+                
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+
+            draw() {
+                pCtx.fillStyle = this.color;
+                pCtx.beginPath();
+                pCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                pCtx.fill();
+            }
+        }
+
+        // Hàm lấy tọa độ điểm ảnh (Hỗ trợ vẽ chữ và vẽ Trái Tim)
+        function getTextCoordinates(text) {
+            const offscreen = document.createElement('canvas');
+            const oCtx = offscreen.getContext('2d', { willReadFrequently: true });
+            offscreen.width = pCanvas.width;
+            offscreen.height = pCanvas.height;
+
+            oCtx.fillStyle = 'white';
+
+            // Nếu text là "<3", chuyển sang chế độ vẽ Trái Tim khổng lồ
+            if (text === '<3') {
+                let size = Math.min(offscreen.width, offscreen.height) * 0.4;
+                let x = offscreen.width / 2;
+                let y = offscreen.height / 2 - size * 0.2;
+
+                oCtx.beginPath();
+                oCtx.moveTo(x, y + size / 4);
+                oCtx.quadraticCurveTo(x, y, x - size / 2, y);
+                oCtx.quadraticCurveTo(x - size, y, x - size, y + size / 2.2);
+                oCtx.quadraticCurveTo(x - size, y + size * 0.9, x, y + size * 1.4);
+                oCtx.quadraticCurveTo(x + size, y + size * 0.9, x + size, y + size / 2.2);
+                oCtx.quadraticCurveTo(x + size, y, x + size / 2, y);
+                oCtx.quadraticCurveTo(x, y, x, y + size / 4);
+                oCtx.fill();
+            } else {
+                // Chế độ vẽ chữ bình thường
+                let currentFontSize = Math.min(pCanvas.width / text.length * 1.8, 150);
+                if (window.innerWidth < 768) currentFontSize = Math.min(pCanvas.width / text.length * 2, 80);
+
+                oCtx.font = `bold ${currentFontSize}px "Quicksand", sans-serif`;
+                oCtx.textAlign = 'center';
+                oCtx.textBaseline = 'middle';
+                oCtx.fillText(text, offscreen.width / 2, offscreen.height / 2);
+            }
+
+            const imageData = oCtx.getImageData(0, 0, offscreen.width, offscreen.height).data;
+            const coordinates = [];
+            
+            const gap = window.innerWidth < 768 ? 3 : 5; 
+            for (let y = 0; y < offscreen.height; y += gap) {
+                for (let x = 0; x < offscreen.width; x += gap) {
+                    const index = (y * offscreen.width + x) * 4;
+                    const alpha = imageData[index + 3];
+                    if (alpha > 128) {
+                        coordinates.push({ x, y });
+                    }
+                }
+            }
+            return coordinates;
+        }
+
+        function changeWord() {
+            let text = messages[msgIndex];
+            let coords = getTextCoordinates(text);
+
+            // Kiểm tra xem có phải trái tim không để đổi màu
+            let isHeart = text === '<3';
+            let targetColor = isHeart ? '#ff2a75' : '#ffffff'; // Màu hồng đỏ cho trái tim, trắng cho chữ
+
+            let newParticles = [];
+            for (let i = 0; i < coords.length; i++) {
+                if (i < particles.length) {
+                    let p = particles[i];
+                    p.targetX = coords[i].x;
+                    p.targetY = coords[i].y;
+                    p.color = targetColor;
+                    p.isHeart = isHeart;
+                    newParticles.push(p);
+                } else {
+                    newParticles.push(new Particle(coords[i].x, coords[i].y, targetColor, isHeart));
+                }
+            }
+            particles = newParticles;
+
+            phase = 'IN';
+
+            // Đứng yên 2.5 giây (hoặc lâu hơn 1 chút nếu là trái tim để ngắm)
+            let holdTime = isHeart ? 3500 : 2500;
+
+            setTimeout(() => {
+                phase = 'OUT';
+                particles.forEach(p => {
+                    let angle = Math.random() * Math.PI * 2;
+                    let speed = Math.random() * 15 + 5;
+                    p.vx = Math.cos(angle) * speed;
+                    p.vy = Math.sin(angle) * speed;
+                });
+
+              setTimeout(()=>{
+
+msgIndex++;
+
+if(msgIndex>=messages.length){
+
+phase="HOLD"; // giữ nguyên chữ cuối
+
+return;
+
+}
+
+changeWord();
+
+},1000);
+
+            }, holdTime); 
+        }
+
+        function animateParticles() {
+            pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+            requestAnimationFrame(animateParticles);
+        }
+
+        window.addEventListener('resize', () => {
+            resizeMatrix();
+            resizeParticle();
+            columns = Math.floor(mCanvas.width / fontSize);
+            drops = [];
+            for (let x = 0; x < columns; x++) drops[x] = Math.random() * mCanvas.height;
+        });
+
+        // Khởi chạy
+        changeWord();
+        animateParticles();
+
+    </script>
+</body>
+</html>
